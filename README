@@ -1,0 +1,316 @@
+# Context-Aware Recommendation System — Line-by-Line Explanation
+
+This document is a step-by-step, line-by-line explanation of your project so you can upload a clear, helpful README to GitHub. It explains both parts of the project:
+
+* **A — Embeddings build script** (what you run in Colab / offline to create `embeddings.pkl`)
+* **B — Streamlit app (`app.py`)** (loads dataset, embeddings, and serves recommendations)
+
+At the end you'll find helpful tips, fixes, and a ready-to-copy `requirements.txt` + `Run` instructions.
+
+---
+
+****************************A context-aware recommendation system that indexes article headings with SentenceTransformers embeddings and uses cosine similarity to return the most semantically similar articles for a user query.****************************************************
+
+---
+
+## Files you should include in the repo
+
+```
+Articles.csv            # main dataset with columns: Heading, NewsType, Article, Date, ...
+build_embeddings.py     # (or Colab notebook) code to build and save embeddings
+embeddings.pkl          # precomputed embeddings (or embeddings.npy)
+app.py                  # Streamlit app code (the UI + recommendation code)
+requirements.txt        # pip install requirements
+README.md               # short project README (this doc can be used)
+```
+
+---
+
+# A — Embeddings build script (Colab / offline)
+
+Below is the *typical* script you used in Colab to preprocess headings and create embeddings. Each code line is followed by an explanation.
+
+```python
+import pandas as pd
+from sentence_transformers import SentenceTransformer
+from sklearn.metrics.pairwise import cosine_similarity
+```
+
+''''
+* `import pandas as pd` — pandas reads CSVs into DataFrames and helps manipulate tabular data.
+* `SentenceTransformer` — loads the pre-trained model used to compute semantic embeddings (dense vectors) for sentences.
+* `cosine_similarity` — useful later when querying (not required for building embeddings but often imported for demo).
+''''
+
+```python
+df = pd.read_csv('/content/Articles.csv', encoding='ISO-8859-1')
+```
+* Loads your `Articles.csv` into the DataFrame `df`. The encoding avoids Unicode decode errors on some datasets.
+* `df` now contains columns like `Heading`, `Article`, `Date`, and so on.
+
+```python
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem import PorterStemmer
+import re
+```
+
+* `nltk` and utilities are used for simple text preprocessing: stopword removal and stemming.
+* `re` provides regex functions for removing punctuation.
+
+```python
+nltk.download('stopwords')
+nltk.download('punkt')
+```
+
+* Downloads NLTK datasets needed for stopwords and tokenization. On Colab this usually succeeds; on local machines you may need to run this once interactively or use an alternative.
+
+```python
+stop_words = set(stopwords.words('english'))
+stemmer = PorterStemmer()
+```
+
+* `stop_words` is a set of common English stopwords (e.g. "the", "is"). Using a set makes membership checks fast.
+* `stemmer` reduces words to their root forms (e.g. `running` -> `run`). Stemming is optional for transformer models.
+
+```python
+def preprocess_text(text):
+  text = text.lower()
+  text = re.sub(r'[^\w\s]', '', text)
+  words = text.split()
+  preprocessed_text = [stemmer.stem(word) for word in words if word not in stop_words]
+  return " ".join(preprocessed_text)
+```
+
+* `text.lower()` makes text lowercase (reduces case variance).
+* `re.sub(r'[^\w\s]', '', text)` removes punctuation (keeps letters, numbers, and whitespace).
+* `words = text.split()` tokenizes by whitespace.
+* The list comprehension removes stopwords and applies stemming. The result is a compact cleaned string for each heading.
+
+**Note:** For many transformer embedding models, heavy preprocessing (especially stemming) is not required and sometimes reduces performance. Keep preprocessing consistent for both training (encoding) and querying.
+
+```python
+df['clean_heading'] = df['Heading'].apply(preprocess_text)
+```
+
+* Adds a new column `clean_heading` to `df` with the preprocessed headings.
+
+```python
+model = SentenceTransformer('all-MiniLM-L6-v2')
+```
+
+* Loads the pre-trained SentenceTransformer model `all-MiniLM-L6-v2`. It produces 384-dimensional embeddings and is small+fast.
+
+```python
+headings = df['clean_heading'].tolist()
+embeddings = model.encode(headings, convert_to_tensor=True)
+```
+
+* `headings` converted to a Python list of strings to encode.
+* `model.encode(..., convert_to_tensor=True)` computes embeddings for **each heading** and returns a PyTorch tensor of shape `(n_headings, 384)`.
+
+**Important note:** If you want to store embeddings for use with scikit-learn's `cosine_similarity`, convert them to NumPy before saving: `embeddings_np = embeddings.cpu().numpy()`.
+
+```python
+import pickle
+pickle.dump(embeddings, open('embeddings.pkl','wb'))
+```
+
+* Saves the `embeddings` object to disk as `embeddings.pkl`. If this is a PyTorch tensor you will need PyTorch to load it. Many people prefer `np.save('embeddings.npy', embeddings_np)` for portability.
+
+---
+
+# B — *********Streamlit app (`app.py`)*********************
+
+Here’s the Streamlit app code you posted, with each line explained and short examples where useful.
+
+```python
+import streamlit as st
+import pandas as pd
+from sentence_transformers import SentenceTransformer
+from sklearn.metrics.pairwise import cosine_similarity
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem import PorterStemmer
+import re
+import pickle
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+```
+
+* Imports required libraries. `ENGLISH_STOP_WORDS` is an sklearn alternative to NLTK stopwords if you want to avoid NLTK downloads.
+
+```python
+# Download stopwords and punkt (for tokenization)
+nltk.download('stopwords')
+nltk.download('punkt')
+```
+
+* Downloads NLTK data at runtime. On Streamlit this runs every script execution — if network or permissions are an issue, prefer `ENGLISH_STOP_WORDS`.
+
+```python
+# Load Dataset and Embeddings
+df = pd.read_csv('Articles.csv', encoding='ISO-8859-1')
+# Load the pre-trained Sentence Transformer model
+model = SentenceTransformer('all-MiniLM-L6-v2')  # You can use other models if you prefer
+embeddings = pickle.load(open('embeddings.pkl', 'rb'))
+```
+
+* Loads the data and model. `embeddings` should be in a format compatible with `cosine_similarity` (prefer `numpy.ndarray`). If `embeddings` is a PyTorch tensor, convert with `.cpu().numpy()` after loading.
+
+```python
+# Initialize the PorterStemmer and stopwords
+stop_words = set(stopwords.words('english'))
+#stop_words = set(ENGLISH_STOP_WORDS)
+stemmer = PorterStemmer()
+```
+
+* Set the stopwords and stemmer. If NLTK stopwords cause errors, uncomment the `ENGLISH_STOP_WORDS` option.
+
+```python
+# Preprocessing function to clean text (removes punctuation, converts to lowercase, removes stopwords, applies stemming)
+def preprocess_text(text):
+    # Convert to lowercase
+    text = text.lower()
+
+    # Remove punctuation
+    text = re.sub(r'[^\w\s]', '', text)
+
+    # Tokenize the text
+    words = text.split()
+
+    # Remove stopwords and apply stemming
+    processed_words = [stemmer.stem(word) for word in words if word not in stop_words]
+
+    # Join the words back into a string
+    return " ".join(processed_words)
+```
+
+* Same preprocessing function as used during embedding build. Consistency ensures query and indexed headings share the same token treatment.
+
+```python
+# Function to recommend top N articles based on a search query
+def recommend_articles_from_search(query, df, model,embeddings, num_recommendations=5):
+    # Step 0: Clean Query
+    query = preprocess_text(query)
+    # Step 1: Get the embedding for the search query
+    query_embedding = model.encode(query, convert_to_tensor=True)
+
+    # Step 2: Compute cosine similarity between the query and all article embeddings
+    similarities = cosine_similarity(query_embedding.reshape(1, -1), embeddings)
+
+    # Step 3: Get the indices of the top N most similar articles
+    similarities = similarities.flatten()  # Flatten the 2D array to 1D
+    top_indices = similarities.argsort()[-num_recommendations:][::-1]  # Get indices of top N
+
+    # Step 4: Retrieve the corresponding articles and their similarity scores
+    recommended_articles = df.iloc[top_indices][['Heading', 'NewsType', 'Article', 'Date']]
+    return recommended_articles
+```
+
+**Detailed notes & fixes for these lines:**
+
+* `query = preprocess_text(query)` — ensures query input is processed the same way as headings.
+* `query_embedding = model.encode(query, convert_to_tensor=True)` — returns a PyTorch tensor. If `embeddings` is a numpy array, convert the query to numpy: `query_embedding_np = query_embedding.cpu().numpy()`.
+* `cosine_similarity(query_embedding.reshape(1, -1), embeddings)` — **both inputs must be numpy arrays** (or array-like). If `embeddings` is a PyTorch tensor, convert with `embeddings = embeddings.cpu().numpy()` before calling `cosine_similarity`.
+
+**Safer corrected version** (recommended):
+
+```python
+def recommend_articles_from_search(query, df, model, embeddings, num_recommendations=5):
+    query = preprocess_text(query)
+    # Get query embedding as numpy
+    query_embedding = model.encode(query, convert_to_tensor=False)  # returns numpy array
+
+    # Ensure embeddings is numpy array
+    if hasattr(embeddings, 'cpu'):
+        emb = embeddings.cpu().numpy()
+    else:
+        emb = embeddings
+
+    # Compute similarities
+    similarities = cosine_similarity(query_embedding.reshape(1, -1), emb).flatten()
+    top_indices = similarities.argsort()[-num_recommendations:][::-1]
+    return df.iloc[top_indices][['Heading', 'NewsType', 'Article', 'Date']]
+```
+
+* Using `convert_to_tensor=False` returns a numpy array directly and avoids GPU/torch tensor handling.
+
+```python
+# UI APP
+st.title("Context-Aware Recommendation System")
+query = st.text_input("Enter News Heading Here..........")
+if query:
+    recommended_articles = recommend_articles_from_search(query, df, model,embeddings, num_recommendations=5)
+
+    # Display
+    st.subheader("\n Top News Articles")
+    st.dataframe(recommended_articles)
+else:
+    st.write("Enter News Heading...........")
+```
+
+* `st.title(...)` — sets the app title.
+* `st.text_input(...)` — input field for the query text.
+* If user provides a query — call recommendation function and show results in a table.
+* If not, show a prompt text.
+
+---
+
+# What `top_indices` stores (quick recap)
+
+* `similarities.argsort()` returns indices that would sort the `similarities` array in ascending value.
+* `[-num_recommendations:]` picks the last `num_recommendations` indices (the highest scores).
+* `[::-1]` reverses to descending order so the most similar item is first.
+* `top_indices` is thus a **list of row indices** from the original DataFrame, ordered from **most similar → less similar**.
+
+Example: `top_indices = [4, 1, 3]` → `df.iloc[[4,1,3]]` returns rows 4, 1, 3 in that order.
+
+---
+
+# How to run (short)
+
+1. Create a virtual environment and install deps:
+
+```
+python -m venv .venv
+source .venv/bin/activate   # or .venv\Scripts\activate on Windows
+pip install -r requirements.txt
+```
+
+2. If you don’t have `embeddings.pkl`, run `build_embeddings.py` (or the Colab notebook) to create `embeddings.npy`/`embeddings.pkl`.
+
+3. Run the Streamlit app:
+
+```
+streamlit run app.py
+```
+
+Open the printed URL (usually [http://localhost:8501](http://localhost:8501)).
+
+---
+
+# Suggested `requirements.txt`
+
+```
+streamlit
+pandas
+sentence-transformers
+scikit-learn
+nltk
+numpy
+```
+
+---
+
+
+This repository contains a small context-aware recommendation system built with SentenceTransformers and Streamlit. A pre-processing step converts article headings to embeddings; the Streamlit app loads these embeddings and returns the top-N semantically similar articles for a user-provided heading query.
+---
+
+# Final notes / Best practices
+
+* Save embeddings as NumPy arrays for portability.
+* Use `convert_to_tensor=False` when you need NumPy outputs.
+* Keep preprocessing consistent (what you used to create embeddings must be applied to queries).
+* Document how `Articles.csv` must be structured (required column names) in the repo README.
+
+---
